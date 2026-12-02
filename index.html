@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>49 Months of Us</title>
+<style>
+  /* VOICE: tender, celebratory. IDEA: a drone light show over a night city.
+     PICTURE: thousands of drones that become your photo. COLOUR: night violet, warm drone light, pink accent.
+     TYPE: Georgia italic for the note, system sans for controls. LAYOUT: one full-screen scene, controls tucked in a corner. */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #03030a; }
+  canvas { position: fixed; inset: 0; display: block; cursor: pointer; }
+  #msg { position: fixed; left: 0; right: 0; text-align: center; pointer-events: none; padding: 0 16px;
+    font-family: Georgia, "Times New Roman", serif; font-style: italic; color: #ffe9dc;
+    text-shadow: 0 0 18px rgba(255,120,160,.7), 0 0 4px rgba(255,200,220,.6); opacity: 0; }
+  #msg small { display: block; font-size: .55em; letter-spacing: .2em; font-style: normal; text-transform: uppercase; color: #ffb7c9; margin-top: .5em; font-family: system-ui, sans-serif; }
+  #hint { position: fixed; bottom: 12px; width: 100%; text-align: center; color: rgba(255,255,255,.3); font: 12px system-ui, sans-serif; letter-spacing: .1em; pointer-events: none; opacity: 0; transition: opacity 1s; }
+  #open { position: fixed; top: 12px; right: 12px; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,190,210,.35);
+    background: rgba(20,10,30,.55); color: #ffd9e4; font: 14px system-ui, sans-serif; cursor: pointer; backdrop-filter: blur(6px); opacity: .55; transition: opacity .3s; }
+  #open:hover, #open:focus-visible { opacity: 1; outline: 2px solid #ff8fb3; outline-offset: 2px; }
+  #panel { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(3,2,10,.72); backdrop-filter: blur(4px); padding: 16px; }
+  #panel[hidden] { display: none; }
+  .card { width: min(420px, 100%); background: #140d22; border: 1px solid rgba(255,170,200,.25); border-radius: 16px; padding: 22px; color: #f3e6ee; font: 15px/1.5 system-ui, sans-serif; display: grid; gap: 12px; }
+  .card h2 { font: italic 24px Georgia, serif; color: #ffe1ea; }
+  .card p { color: #cdb7c6; font-size: 14px; }
+  .card label { display: grid; gap: 4px; font-size: 13px; color: #d9c2cf; }
+  .card input[type=text] { font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,190,210,.3); background: #0c0716; color: #fff; }
+  .card input:focus-visible, .card button:focus-visible, .pick:focus-within { outline: 2px solid #ff8fb3; outline-offset: 2px; }
+  .pick { display: grid; place-items: center; min-height: 64px; border: 1px dashed rgba(255,170,200,.5); border-radius: 12px; cursor: pointer; color: #ffd0de; text-align: center; padding: 10px; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+  .card button { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  .go { background: #ff6f9c; color: #1b0610; }
+  .ghost { background: transparent; color: #e7cfdb; border: 1px solid rgba(255,190,210,.3) !important; }
+  #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); color: #ffe1ea; font: 15px system-ui, sans-serif; text-align: center; pointer-events: none; text-shadow: 0 0 12px #ff6f9c; }
+  #status[hidden] { display: none; }
+  #bar { width: 220px; height: 4px; background: rgba(255,255,255,.12); border-radius: 4px; margin: 10px auto 0; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: #ff8fb3; transition: width .2s; }
+  @media (prefers-reduced-motion: reduce) { #hint { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="A drone light show that draws a photo of a couple in the night sky"></canvas>
+<div id="msg"></div>
+<div id="hint">Tap to replay</div>
+<button id="open" type="button">Use your photo</button>
+<div id="panel" hidden>
+  <form class="card" id="form">
+    <h2>Make it yours</h2>
+    <p>Pick any photo. Only the people in it are turned into drones; the background is left out. The photo stays on this device.</p>
+    <label class="pick" id="pickLabel">Choose a photo<input id="file" type="file" accept="image/*,.heic,.heif" hidden /></label>
+    <label>Big drone words<input id="l1" type="text" maxlength="14" /></label>
+    <label>Small drone words<input id="l2" type="text" maxlength="14" /></label>
+    <label>Note at the top<input id="m1" type="text" maxlength="40" /></label>
+    <label>Line under the note<input id="m2" type="text" maxlength="40" /></label>
+    <div class="row"><button type="button" class="ghost" id="cancel">Cancel</button><button type="button" class="go" id="go">Start the show</button></div>
+  </form>
+</div>
+<div id="status" hidden><span id="stxt">Finding the people in your photo…</span><div id="bar"><i></i></div></div>
+<script>
+{
+  "use strict";
+  const DEFAULT_PHOTO = "";
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+  const words = Object.assign({ l1: "49 MONTHS", l2: "OF US", m1: "Happy anniversary, my love", m2: "49 months & counting" }, JSON.parse(store.get("show-words") || "{}"));
+
+  const T = {
+    launch: 1.0, launchDur: 2.9, launchStagger: 1.4,
+    toHeart: 8.4, heartDur: 1.9, heartStagger: 0.7,
+    toPortrait: 14.2, portraitDur: 2.6, portraitStagger: 1.1,
+    spinStart: 2.0, spinEnd: 14.2, msg: 18.4,
+  };
+  const targetDots = () => (window.innerWidth > 900 ? 16000 : 12000);
+
+  const canvas = document.getElementById("c"), ctx = canvas.getContext("2d");
+  const msgEl = document.getElementById("msg"), hintEl = document.getElementById("hint");
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const easeIO = (x) => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  const hash = (a, b = 0) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function setMessage() {
+    msgEl.textContent = words.m1;
+    const s = document.createElement("small"); s.textContent = words.m2; msgEl.appendChild(s);
+  }
+
+  // ---------- Photo → drone dots (runs in the browser) ----------
+  // Input: an image whose background is already transparent. Output: dots on a hex grid,
+  // each with a brightness and the photo's own colour.
+  function dotsFromCutout(img) {
+    const maxSide = 1100, sc = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const w0 = Math.round(img.width * sc), h0 = Math.round(img.height * sc);
+    const c0 = document.createElement("canvas"); c0.width = w0; c0.height = h0;
+    const g0 = c0.getContext("2d", { willReadFrequently: true }); g0.drawImage(img, 0, 0, w0, h0);
+    const id0 = g0.getImageData(0, 0, w0, h0), d0 = id0.data;
+    {
+      const lab = new Int32Array(w0 * h0).fill(-1), sizes = [];
+      for (let i = 0; i < w0 * h0; i++) {
+        if (d0[i * 4 + 3] < 110) { d0[i * 4 + 3] = 0; continue; }
+        if (lab[i] >= 0) continue;
+        const id = sizes.length, stack = [i]; lab[i] = id; let n = 0;
+        while (stack.length) {
+          const p = stack.pop(); n++;
+          const x = p % w0, y = (p / w0) | 0;
+          for (const q of [x > 0 ? p - 1 : -1, x < w0 - 1 ? p + 1 : -1, y > 0 ? p - w0 : -1, y < h0 - 1 ? p + w0 : -1])
+            if (q >= 0 && lab[q] < 0 && d0[q * 4 + 3] >= 110) { lab[q] = id; stack.push(q); }
+        }
+        sizes.push(n);
+      }
+      const biggest = Math.max(1, ...sizes);
+      for (let i = 0; i < w0 * h0; i++) if (lab[i] >= 0 && sizes[lab[i]] < biggest * 0.04) d0[i * 4 + 3] = 0;
+      g0.putImageData(id0, 0, 0);
+    }
+    // bounding box of the people (ignore rows/columns with only a few stray pixels)
+    const colN = new Uint32Array(w0), rowN = new Uint32Array(h0);
+    for (let y = 0; y < h0; y++) for (let x = 0; x < w0; x++) if (d0[(y * w0 + x) * 4 + 3] > 128) { colN[x]++; rowN[y]++; }
+    const firstAbove = (arr, th) => { for (let i = 0; i < arr.length; i++) if (arr[i] > th) return i; return 0; };
+    const lastAbove = (arr, th) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] > th) return i; return arr.length - 1; };
+    let x0 = firstAbove(colN, 3), x1 = lastAbove(colN, 3), y0 = firstAbove(rowN, 3), y1 = lastAbove(rowN, 3);
+    let bw = x1 - x0 + 1, bh = y1 - y0 + 1, cut = false;
+    // Standing / full-body photos: keep the top part (faces and shoulders) so faces stay big.
+    if (bh > bw * 1.25) { bh = Math.round(bw * 1.15); cut = true; }
+    // crop
+    const c1 = document.createElement("canvas"); c1.width = bw; c1.height = bh;
+    const g1 = c1.getContext("2d", { willReadFrequently: true }); g1.drawImage(c0, x0, y0, bw, bh, 0, 0, bw, bh);
+    const d1 = g1.getImageData(0, 0, bw, bh).data;
+    let area = 0; for (let i = 3; i < d1.length; i += 4) if (d1[i] > 128) area++;
+    const S = Math.max(2.5, Math.sqrt(area / (0.866 * targetDots())));
+    // smoothed copy at about one pixel per dot, plus a wider blur for local contrast
+    const sw = Math.max(8, Math.round(bw / S * 1.6)), shh = Math.max(8, Math.round(bh / S * 1.6));
+    const small = (wd, ht, blur) => { const c = document.createElement("canvas"); c.width = wd; c.height = ht; const g = c.getContext("2d", { willReadFrequently: true }); if (blur) g.filter = `blur(${blur}px)`; g.imageSmoothingQuality = "high"; g.drawImage(c1, 0, 0, wd, ht); return g.getImageData(0, 0, wd, ht).data; };
+    const fine = small(sw, shh, 0.6), wide = small(sw, shh, 5);
+    const lumOf = (d, i) => (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / Math.max(1, d[i + 3]);   // un-premultiply-ish by alpha
+    // contrast stretch inside the people only
+    const vals = [];
+    for (let i = 0; i < fine.length; i += 4) if (fine[i + 3] > 160) vals.push(lumOf(fine, i));
+    vals.sort((a, b) => a - b);
+    const lo = vals[Math.floor(vals.length * 0.02)] || 0, hi = vals[Math.floor(vals.length * 0.98)] || 1;
+    const pts = [];
+    let row = 0;
+    for (let y = S / 2; y < bh; y += S * 0.866, row++) {
+      for (let x = S / 2 + (row % 2 ? S / 2 : 0); x < bw; x += S) {
+        const fx = Math.min(sw - 1, (x / bw * sw) | 0), fy = Math.min(shh - 1, (y / bh * shh) | 0), i = (fy * sw + fx) * 4;
+        if (fine[i + 3] < 140 || d1[(((y | 0) * bw + (x | 0)) * 4) + 3] < 128) continue;
+        const L = clamp((lumOf(fine, i) - lo) / (hi - lo || 1), 0, 1);
+        const Lw = clamp((lumOf(wide, i) - lo) / (hi - lo || 1), 0, 1);
+        const v = clamp(L + (L - Lw) * 0.8, 0, 1);
+        let b = Math.pow(clamp((v - 0.08) / 0.85, 0, 1), 1.15);
+        const yy = y / bh; if (yy > 0.5) b *= Math.max(0.55, 1 - (yy - 0.5) * 0.9);   // faces first, clothes a little dimmer
+        if (cut) b *= 1 - smooth(0.82, 1, y / bh) * 0.85;   // fade out where we cropped the body
+        if (b < 0.07) continue;
+        const a = fine[i + 3] / 255;
+        let r = fine[i] / a, g = fine[i + 1] / a, bl = fine[i + 2] / a;
+        const gr = (r + g + bl) / 3, k = 1.5; r = gr + (r - gr) * k; g = gr + (g - gr) * k; bl = gr + (bl - gr) * k;
+        const m = Math.max(r, g, bl, 1);
+        pts.push(Math.round(x), Math.round(y), Math.round(b * 99), clamp(r / m * 255, 0, 255) | 0, clamp(g / m * 255, 0, 255) | 0, clamp(bl / m * 255, 0, 255) | 0);
+      }
+    }
+    return { w: bw, h: bh, s: S, p: pts, cutURL: c1.toDataURL("image/webp", 0.9) };
+  }
+
+  // ---------- Drone formations ----------
+  function sampleText() {
+    const w = 1000, h = 300, step = 8.5;
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+    let fs = 150; g.font = `900 ${fs}px "Arial Black", Arial, sans-serif`;
+    while (g.measureText(words.l1).width > w * 0.98 && fs > 40) { fs -= 4; g.font = `900 ${fs}px "Arial Black", Arial, sans-serif`; }
+    g.fillText(words.l1, w / 2, 90);
+    fs = 84; g.font = `700 ${fs}px Arial, Helvetica, sans-serif`;
+    while (g.measureText(words.l2).width > w * 0.98 && fs > 30) { fs -= 4; g.font = `700 ${fs}px Arial, sans-serif`; }
+    g.fillText(words.l2, w / 2, 232);
+    const d = g.getImageData(0, 0, w, h).data, out = [];
+    let row = 0;
+    for (let y = step / 2; y < h; y += step * 0.866, row++)
+      for (let x = step / 2 + (row % 2 ? step / 2 : 0); x < w; x += step)
+        if (d[((y | 0) * w + (x | 0)) * 4 + 3] > 140) out.push(x / w, y / h);
+    return out;
+  }
+
+  const hilbert = (n, x, y) => {
+    let d = 0;
+    for (let s = n >> 1; s > 0; s >>= 1) {
+      const rx = (x & s) > 0 ? 1 : 0, ry = (y & s) > 0 ? 1 : 0;
+      d += s * s * ((3 * rx) ^ ry);
+      if (ry === 0) { if (rx === 1) { x = s - 1 - x; y = s - 1 - y; } const t = x; x = y; y = t; }
+    }
+    return d;
+  };
+  const rankBy = (xs, ys) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < xs.length; i++) { x0 = Math.min(x0, xs[i]); x1 = Math.max(x1, xs[i]); y0 = Math.min(y0, ys[i]); y1 = Math.max(y1, ys[i]); }
+    const keys = Array.from({ length: xs.length }, (_, i) => [hilbert(1024, ((xs[i] - x0) / (x1 - x0 || 1) * 1023) | 0, ((ys[i] - y0) / (y1 - y0 || 1) * 1023) | 0), i]);
+    keys.sort((a, b) => a[0] - b[0]);
+    return keys.map((k) => k[1]);
+  };
+  const heartF = (x, y, z) => { const a = x * x + 2.25 * z * z + y * y - 1; return a * a * a - x * x * y * y * y - 0.1125 * z * z * y * y * y; };
+
+  let N = 0, PW = 1, PH = 1, PS = 6;
+  let tgtU, tgtV, tgtB, tgtC, isText, dirs, heartR, map, launchOrder, seed, launchX, launchY, portX, portY, portR;
+
+  function setTargets(D) {
+    PW = D.w; PH = D.h; PS = D.s;
+    const P = D.p, nP = P.length / 6, tp = sampleText(), nT = tp.length / 2;
+    N = nP + nT;
+    tgtU = new Float32Array(N); tgtV = new Float32Array(N); tgtB = new Float32Array(N); tgtC = new Float32Array(N * 3); isText = new Uint8Array(N);
+    for (let i = 0; i < nP; i++) { const o = i * 6; tgtU[i] = P[o] / PW; tgtV[i] = P[o + 1] / PH; tgtB[i] = P[o + 2] / 99; for (let c = 0; c < 3; c++) tgtC[i * 3 + c] = [255, 214, 178][c] * 0.72 + P[o + 3 + c] * 0.28; }
+    for (let k = 0; k < nT; k++) { const i = nP + k; tgtU[i] = tp[k * 2]; tgtV[i] = tp[k * 2 + 1]; tgtB[i] = 1; isText[i] = 1; }
+    dirs = new Float32Array(N * 3); heartR = new Float32Array(N);
+    const GA = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (2 * (i + 0.5)) / N, r = Math.sqrt(1 - y * y), a = i * GA;
+      const dx = Math.cos(a) * r, dz = Math.sin(a) * r;
+      dirs[i * 3] = dx; dirs[i * 3 + 1] = y; dirs[i * 3 + 2] = dz;
+      let lo = 0, hi = 3;
+      for (let k = 0; k < 26; k++) { const m = (lo + hi) / 2; if (heartF(dx * m, y * m, dz * m) < 0) lo = m; else hi = m; }
+      heartR[i] = lo;
+    }
+    map = new Int32Array(N);
+    const hx = new Float32Array(N), hy = new Float32Array(N), px = new Float32Array(N), py = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      hx[i] = dirs[i * 3] * heartR[i]; hy[i] = -dirs[i * 3 + 1] * heartR[i];
+      if (isText[i]) { px[i] = (tgtU[i] - 0.5) * 0.78; py[i] = (PH / PW) * 0.5 + 0.05 + tgtV[i] * 0.2; }
+      else { px[i] = tgtU[i] - 0.5; py[i] = (tgtV[i] - 0.5) * (PH / PW); }
+    }
+    const ra = rankBy(hx, hy), rb = rankBy(px, py);
+    for (let k = 0; k < N; k++) map[ra[k]] = rb[k];
+    launchOrder = new Int32Array(N);
+    Array.from({ length: N }, (_, i) => i).sort((a, b) => (dirs[a * 3] - dirs[b * 3]) || (dirs[a * 3 + 2] - dirs[b * 3 + 2])).forEach((d, k) => { launchOrder[d] = k; });
+    seed = new Float32Array(N); for (let i = 0; i < N; i++) seed[i] = hash(i, 3.7);
+    launchX = new Float32Array(N); launchY = new Float32Array(N); portX = new Float32Array(N); portY = new Float32Array(N); portR = new Float32Array(N);
+    placeTargets();
+  }
+
+  // ---------- Layout ----------
+  let W = 0, H = 0, dpr = 1, cx = 0, cy3 = 0, R = 0, pw = 0, ph = 0, pTop = 0, spacing = 4;
+  let bgCanvas, layer, lctx, half, hctx, small, sctx, s8, s8ctx, tiny, tctx;
+  const stars = [];
+
+  function placeTargets() {
+    if (!N || !W) return;
+    cx = W / 2; cy3 = H * 0.42;
+    R = Math.min(W * 0.34, H * 0.2);
+    const maxH = H * 0.5;
+    pw = Math.min(W * 0.96, maxH * (PW / PH)); ph = pw * PH / PW;
+    pTop = H * 0.43 - ph / 2;
+    spacing = pw / (PW / PS);
+    const tw = Math.min(W * 0.86, H * 0.4, 600), th = tw * 0.3, tTop = pTop + ph + H * 0.02;
+    const cols = Math.ceil(Math.sqrt(N * 4.5)), rowsN = Math.ceil(N / cols);
+    for (let i = 0; i < N; i++) {
+      const k = launchOrder[i], c = Math.floor(k / rowsN), r = k % rowsN;
+      launchX[i] = W * 0.06 + (c / (cols - 1)) * W * 0.88 + (hash(i, 1) - 0.5) * 2;
+      launchY[i] = H * 0.905 + (r / Math.max(1, rowsN - 1)) * H * 0.085;
+      const j = map[i];
+      if (isText[j]) { portX[i] = cx + (tgtU[j] - 0.5) * tw; portY[i] = tTop + tgtV[j] * th; portR[i] = Math.max(1, tw / 1000 * 8.5 * 0.34); }
+      else { portX[i] = cx + (tgtU[j] - 0.5) * pw; portY[i] = pTop + tgtV[j] * ph; portR[i] = Math.max(0.7, spacing * (0.2 + 0.18 * tgtB[j])); }
+    }
+    msgEl.style.top = Math.max(H * 0.03, pTop * 0.5 - H * 0.05) + "px";
+    msgEl.style.fontSize = Math.max(18, Math.min(W * 0.06, H * 0.036)) + "px";
+  }
+
+  function layout() {
+    W = window.innerWidth; H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + "px"; canvas.style.height = H + "px";
+    const mk = (div) => { const c = document.createElement("canvas"); c.width = Math.ceil(canvas.width / div); c.height = Math.ceil(canvas.height / div); return [c, c.getContext("2d")]; };
+    [layer, lctx] = mk(1); [half, hctx] = mk(2); [small, sctx] = mk(4); [s8, s8ctx] = mk(8); [tiny, tctx] = mk(16);
+    buildBackground();
+    placeTargets();
+  }
+
+  function buildBackground() {
+    bgCanvas = document.createElement("canvas"); bgCanvas.width = canvas.width; bgCanvas.height = canvas.height;
+    const g = bgCanvas.getContext("2d"); g.scale(dpr, dpr);
+    const sky = g.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#02020a"); sky.addColorStop(0.55, "#070616"); sky.addColorStop(0.8, "#1a0d2e"); sky.addColorStop(0.93, "#3a1747"); sky.addColorStop(1, "#24102c");
+    g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    const glow = g.createRadialGradient(W * 0.5, H * 1.02, 0, W * 0.5, H * 1.02, Math.max(W, H) * 0.6);
+    glow.addColorStop(0, "rgba(150,60,150,0.35)"); glow.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    let x = -10, k = 0;
+    while (x < W + 10) {
+      const bw = 14 + hash(k, 1) * 46, bh = H * (0.035 + hash(k, 2) * 0.1 + (hash(k, 9) > 0.88 ? 0.05 : 0));
+      g.fillStyle = `rgb(${6 + hash(k, 3) * 6 | 0},${5 + hash(k, 4) * 5 | 0},${12 + hash(k, 5) * 8 | 0})`;
+      g.fillRect(x, H - bh, bw, bh);
+      if (hash(k, 6) > 0.7) g.fillRect(x + bw * 0.45, H - bh - H * 0.015, 1.5, H * 0.015);
+      for (let wy = H - bh + 5; wy < H - 4; wy += 6) for (let wx = x + 3; wx < x + bw - 3; wx += 5) {
+        const h = hash(wx * 0.37, wy * 0.91);
+        if (h > 0.86) { g.fillStyle = h > 0.97 ? "rgba(255,210,140,0.75)" : "rgba(255,190,120,0.32)"; g.fillRect(wx, wy, 1.6, 2.2); }
+      }
+      x += bw + 1 + hash(k, 7) * 3; k++;
+    }
+    stars.length = 0;
+    for (let i = 0; i < 160; i++) stars.push({ x: hash(i, 11) * W, y: hash(i, 12) * H * 0.75, s: 0.4 + hash(i, 13) * 1.1, p: hash(i, 14) * 6.28 });
+  }
+
+  // ---------- Motion ----------
+  const spin = (t) => 4 * Math.PI * (1 - Math.cos(Math.PI * clamp((t - T.spinStart) / (T.spinEnd - T.spinStart), 0, 1))) / 2;
+  const tilt = (t) => 0.32 * (1 - smooth(T.toHeart + 2, T.spinEnd, t));
+  const beat = (t) => { const x = (t % 1.1) / 1.1; return 1 + 0.07 * Math.exp(-x * 9) + (x > 0.22 ? 0.04 * Math.exp(-(x - 0.22) * 9) : 0); };
+
+  const out = { x: 0, y: 0, r: 0, cr: 0, cg: 0, cb: 0, moving: false };
+  function drone(i, t) {
+    const s = seed[i], j = map[i];
+    const u1 = easeIO(clamp((t - T.launch - Math.abs(launchOrder[i] / N - 0.5) * 2 * T.launchStagger * 0.55 - s * T.launchStagger * 0.45) / T.launchDur, 0, 1));
+    const u2 = easeIO(clamp((t - T.toHeart - s * T.heartStagger) / T.heartDur, 0, 1));
+    const pd = isText[j] ? 0.55 + s * 0.45 : Math.hypot(tgtU[j] - 0.5, (tgtV[j] - 0.4) * 0.8) * 1.6;
+    const u3 = easeIO(clamp((t - T.toPortrait - clamp(pd, 0, 1) * T.portraitStagger * 0.75 - s * 0.3) / T.portraitDur, 0, 1));
+
+    const dx = dirs[i * 3], dy = dirs[i * 3 + 1], dz = dirs[i * 3 + 2];
+    const hb = 1 + (beat(t) - 1) * smooth(T.toHeart + 1.5, T.toHeart + 2.6, t) * (1 - u3);
+    const rr = lerp(1, heartR[i] * 0.86 * hb, u2) * R;
+    const X = dx * rr, Y = -dy * rr + u2 * R * 0.08, Z = dz * rr;
+    const a = spin(t), ca = Math.cos(a), sa = Math.sin(a);
+    const x1 = X * ca + Z * sa; let z1 = -X * sa + Z * ca;
+    const tl = tilt(t), ct = Math.cos(tl), st = Math.sin(tl);
+    const y1 = Y * ct - z1 * st; z1 = Y * st + z1 * ct;
+    const f = 4 * R / (4 * R + z1);
+    const sx = cx + x1 * f, sy = cy3 + y1 * f;
+    const depth = clamp(0.5 - z1 / (2 * R), 0, 1);
+
+    let px = lerp(launchX[i], sx, u1), py = lerp(launchY[i], sy, u1);
+    px += Math.sin(Math.PI * u1) * (s - 0.5) * W * 0.12;
+    px = lerp(px, portX[i], u3) + Math.sin(Math.PI * u3) * (seed[(i * 7) % N] - 0.5) * W * 0.18;
+    py = lerp(py, portY[i], u3) - Math.sin(Math.PI * u3) * H * 0.04 * s;
+    px += Math.sin(t * 1.3 + s * 40) * 0.35 * (1 - u3 * 0.6); py += Math.cos(t * 1.1 + s * 30) * 0.35 * (1 - u3 * 0.6);
+    out.x = px; out.y = py;
+
+    const lat = (dy + 1) / 2;
+    let r = 140, g = 130, b = 118;
+    r = lerp(r, 255, u1); g = lerp(g, lerp(160, 225, lat) + 20 * Math.sin(t * 2 + dx * 4), u1); b = lerp(b, lerp(110, 190, lat), u1);
+    r = lerp(r, 255, u2); g = lerp(g, lerp(40, 110, lat), u2); b = lerp(b, lerp(90, 150, lat), u2);
+    let size = lerp(spacing * 0.32 + 0.6, (1.1 + 0.9 * depth) * f, u1);
+    let br = lerp(0.28, lerp(1, 0.35 + 0.65 * depth, u1), smooth(0, 0.25, u1));
+    if (u3 > 0) {
+      let qr, qg, qb, qbr;
+      if (isText[j]) { qr = 255; qg = 120; qb = 165; qbr = 1; }
+      else { const B = tgtB[j]; qr = tgtC[j * 3]; qg = tgtC[j * 3 + 1]; qb = tgtC[j * 3 + 2]; qbr = (0.14 + 0.86 * B) * (1 - 0.65 * fineMix(t)); }
+      r = lerp(r, qr, u3); g = lerp(g, qg, u3); b = lerp(b, qb, u3);
+      size = lerp(size, portR[i], u3); br = lerp(br, qbr, u3);
+      if (u3 >= 1) {
+        br *= 0.93 + 0.07 * Math.sin(t * 2.3 + s * 60);
+        const sweep = ((t - T.toPortrait - 4.5) % 8) / 8 * 1.8 - 0.4;
+        const k = (portX[i] - cx) / W + (portY[i] - cy3) / H * 0.6;
+        const band = 1 - Math.abs(k - sweep + 0.4) * 10;
+        if (t > T.toPortrait + 4.5 && band > 0) br = Math.min(1.2, br + band * 0.3);
+        if (hash(i, Math.floor(t * 6)) > 0.999) br = 1.3;
+      }
+    }
+    br *= smooth(0.2, 1.2, t);
+    out.cr = Math.min(255, r * br); out.cg = Math.min(255, g * br); out.cb = Math.min(255, b * br);
+    out.r = Math.max(0.6, size);
+    out.moving = (u1 > 0 && u1 < 1) || (u2 > 0 && u2 < 1) || (u3 > 0 && u3 < 1);
+    return out;
+  }
+
+  // ---------- Fireworks ----------
+  const FIXED = [[3.6, 0.16, 0.2, 40], [5.0, 0.84, 0.16, 200], [6.6, 0.2, 0.12, 330], [7.6, 0.8, 0.24, 50],
+    [11.0, 0.14, 0.18, 345], [11.6, 0.86, 0.14, 330], [12.6, 0.5, 0.1, 0], [13.4, 0.18, 0.24, 300]];
+  function bursts(t) {
+    const list = FIXED.filter((b) => t >= b[0] - 1.1 && t < b[0] + 2.8);
+    const F0 = 17.6, gap = 0.9;
+    if (t > F0 - 1.2) {
+      const k0 = Math.max(0, Math.floor((t - F0 - 2.8) / gap)), k1 = Math.floor((t - F0 + 1.1) / gap);
+      for (let k = k0; k <= k1; k++) {
+        const x = hash(k, 21) > 0.5 ? 0.06 + hash(k, 22) * 0.22 : 0.72 + hash(k, 22) * 0.22;
+        list.push([F0 + k * gap + hash(k, 23) * 0.3, x, 0.05 + hash(k, 24) * 0.14, [345, 330, 20, 45, 300, 0, 200][k % 7], k + 100]);
+      }
+    }
+    return list;
+  }
+  function drawFireworks(t) {
+    ctx.globalCompositeOperation = "lighter";
+    const scale = Math.min(W, H) / 800;
+    for (const b of bursts(t)) {
+      const [bt, fx, fy, hue] = b, id = b[4] ?? bt * 13, ox = fx * W, oy = fy * H, age = t - bt;
+      if (age < 0) {
+        const u = 1 + age / 1.1; if (u < 0) continue;
+        const ry = lerp(H * 0.95, oy, 1 - Math.pow(1 - u, 2));
+        ctx.strokeStyle = `hsla(${hue},100%,80%,0.8)`; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(ox, ry); ctx.lineTo(ox, ry + 18 * scale); ctx.stroke();
+        continue;
+      }
+      const life = 2.6, n = 80, sp = (170 + hash(id, 5) * 100) * scale, fade = Math.pow(clamp(1 - age / life, 0, 1), 1.6);
+      if (fade <= 0) continue;
+      ctx.lineWidth = 2 * scale;
+      for (let k = 0; k < n; k++) {
+        const ang = (k / n) * 6.283 + hash(id, k) * 0.12, v = sp * (0.75 + hash(k, id) * 0.35);
+        const pos = (q) => { const d = (1 - Math.exp(-2.2 * q)) / 2.2; return [ox + Math.cos(ang) * v * d, oy + Math.sin(ang) * v * d + 22 * scale * q * q]; };
+        const [x2, y2] = pos(age), [x1, y1] = pos(Math.max(0, age - 0.12));
+        const tw = age > 1.2 && hash(k, Math.floor(t * 14)) > 0.6 ? 0.3 : 1;
+        ctx.strokeStyle = `hsla(${hue + hash(k, 2) * 30},100%,${62 + 25 * fade}%,${fade * tw})`;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  // ---------- Frame ----------
+  const buckets = new Map();
+  function render(t) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(bgCanvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const s of stars) { ctx.fillStyle = `rgba(220,220,255,${0.35 + 0.35 * Math.sin(t * 1.7 + s.p * 5)})`; ctx.fillRect(s.x, s.y, s.s, s.s); }
+    drawFireworks(t);
+    if (!N) return;
+
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, layer.width, layer.height);
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const v of buckets.values()) v.length = 0;
+    for (let i = 0; i < N; i++) {
+      const o = drone(i, t);
+      if (o.cr + o.cg + o.cb < 8) continue;
+      const key = ((o.cr >> 4) << 8) | ((o.cg >> 4) << 4) | (o.cb >> 4);
+      let arr = buckets.get(key); if (!arr) { arr = []; buckets.set(key, arr); }
+      const x = o.x, y = o.y, r = o.r, mv = o.moving;
+      let tx = x, ty = y;
+      if (mv) { const p = drone(i, t - 0.06); tx = p.x; ty = p.y; }
+      arr.push(x, y, r, tx, ty);
+    }
+    lctx.lineCap = "round";
+    for (const [key, arr] of buckets) {
+      if (!arr.length) continue;
+      const col = `rgb(${((key >> 8) << 4) + 8},${(((key >> 4) & 15) << 4) + 8},${((key & 15) << 4) + 8})`;
+      lctx.fillStyle = col; lctx.beginPath();
+      for (let k = 0; k < arr.length; k += 5) { lctx.moveTo(arr[k] + arr[k + 2], arr[k + 1]); lctx.arc(arr[k], arr[k + 1], arr[k + 2], 0, 6.2832); }
+      lctx.fill();
+      let any = false; lctx.beginPath();
+      for (let k = 0; k < arr.length; k += 5) {
+        const ddx = arr[k] - arr[k + 3], ddy = arr[k + 1] - arr[k + 4];
+        if (ddx * ddx + ddy * ddy > 4) { lctx.moveTo(arr[k + 3], arr[k + 4]); lctx.lineTo(arr[k], arr[k + 1]); any = true; }
+      }
+      if (any) { lctx.strokeStyle = col; lctx.globalAlpha = 0.45; lctx.lineWidth = 1.2; lctx.stroke(); lctx.globalAlpha = 1; }
+    }
+    // glow: halve step by step (one big downscale makes stripes)
+    const down = (g, src, dst) => { g.clearRect(0, 0, dst.width, dst.height); g.drawImage(src, 0, 0, dst.width, dst.height); };
+    down(hctx, layer, half); down(sctx, half, small); down(s8ctx, small, s8); down(tctx, s8, tiny);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "lighter"; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    const settled = smooth(T.toPortrait + 2.5, T.toPortrait + 5, t);   // less glow once the photo has formed, so faces stay crisp
+    ctx.globalAlpha = 0.85 - 0.35 * settled; ctx.drawImage(tiny, 0, 0, canvas.width, canvas.height);
+    ctx.globalAlpha = 0.9 - 0.5 * settled; ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
+    ctx.globalAlpha = 1; ctx.drawImage(layer, 0, 0);
+    const fm = fineMix(t);
+    if (fm > 0) {
+      const fx = Math.round((cx - pw / 2) * dpr), fy = Math.round(pTop * dpr);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = fm; ctx.drawImage(fine, fx, fy);
+      ctx.globalAlpha = 0.25 * fm; ctx.filter = "blur(3px)"; ctx.drawImage(fine, fx, fy); ctx.filter = "none";
+      ctx.globalAlpha = 1;
+    }
+    ctx.globalCompositeOperation = "source-over";
+    const fin = smooth(0, 1.4, t);
+    if (fin < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - fin})`; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+    const m = smooth(T.msg, T.msg + 1.6, t);
+    msgEl.style.opacity = m; msgEl.style.transform = `translateY(${(1 - m) * 10}px)`;
+    hintEl.style.opacity = t > T.msg + 4 ? 1 : 0;
+  }
+
+  // Used when there is no photo yet: a glowing heart.
+  function heartPicture() {
+    const c = document.createElement("canvas"); c.width = 700; c.height = 620;
+    const g = c.getContext("2d");
+    const grad = g.createRadialGradient(330, 260, 20, 350, 300, 380); grad.addColorStop(0, "#ffd0dc"); grad.addColorStop(1, "#ff3d77");
+    g.fillStyle = grad; g.beginPath();
+    for (let a = 0; a <= 6.2832; a += 0.01) {
+      const x = 16 * Math.pow(Math.sin(a), 3), y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      g.lineTo(350 + x * 20, 290 - y * 20);
+    }
+    g.fill(); return c;
+  }
+
+  // ---------- Photo loading ----------
+  const loadImage = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+  let start = performance.now(), current = null;
+  const restart = () => { start = performance.now(); };
+
+  async function useCutout(img) {
+    current = dotsFromCutout(img);
+    setTargets(current);
+    restart();
+  }
+  // Fine layer: thousands of tiny light points taken straight from the cut-out,
+  // so faces come out in full detail once the drones have landed. Still dots, never the photo.
+  let fineSrc = null, fine = null;
+  async function loadFine(D) {
+    fineSrc = null; fine = null;
+    if (D && D.cutURL) { try { fineSrc = await loadImage(D.cutURL); } catch (e) {} }
+    buildFine();
+  }
+  function buildFine() {
+    if (!fineSrc || !pw) { fine = null; return; }
+    const sp = 2.3;                                   // CSS px between light points
+    const cols = Math.max(10, Math.round(pw / sp)), rows = Math.max(10, Math.round(ph / (sp * 0.866)));
+    const s = document.createElement("canvas"); s.width = cols; s.height = rows;
+    const sg = s.getContext("2d", { willReadFrequently: true }); sg.imageSmoothingQuality = "high";
+    sg.drawImage(fineSrc, 0, 0, cols, rows);
+    const d = sg.getImageData(0, 0, cols, rows).data;
+    fine = document.createElement("canvas"); fine.width = Math.ceil(pw * dpr); fine.height = Math.ceil(ph * dpr);
+    const g = fine.getContext("2d");
+    const r = sp * dpr * 0.46, stepX = pw * dpr / cols, stepY = ph * dpr / rows;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const i = (y * cols + x) * 4, a = d[i + 3];
+      if (a < 150) continue;
+      const k = 255 / a, R = d[i] * k, G = d[i + 1] * k, B = d[i + 2] * k;
+      const lum = (0.299 * R + 0.587 * G + 0.114 * B) / 255;
+      const lift = 1.12 + 0.25 * (1 - lum);           // a little brighter, like light, keeps dark detail visible
+      g.fillStyle = `rgb(${Math.min(255, R * lift + 10) | 0},${Math.min(255, G * lift + 8) | 0},${Math.min(255, B * lift + 8) | 0})`;
+      g.beginPath(); g.arc((x + 0.5 + (y % 2) * 0.5) * stepX, (y + 0.5) * stepY, r, 0, 6.2832); g.fill();
+    }
+  }
+  const fineMix = () => 0;   // drones only, like a real drone show
+
+  const statusEl = document.getElementById("status"), stxt = document.getElementById("stxt"), barEl = document.querySelector("#bar i");
+  let libPromise = null;
+  // The people-finder's data files are stored as base64 text (the host serves text, not raw binary).
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (/\/bg\/[0-9a-f]{64}\.txt$/.test(url)) {
+      const txt = await (await realFetch(url, init)).text();
+      const bin = atob(txt), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Response(bytes, { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+    }
+    return realFetch(input, init);
+  };
+  // Use the people-finder files next to this page if they exist (website version);
+  // otherwise (single file) they download once from the library's own server.
+  const localData = async () => { try { const r = await realFetch(new URL("bg/resources.json", location.href).href); return r.ok; } catch (e) { return false; } };
+  const loadScript = (src) => new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(s); });
+  const loadLib = () => window.removeBackground ? Promise.resolve() : libPromise || (libPromise = loadScript("lib/bgremove.js"));
+
+  async function fromUserPhoto(file) {
+    if (location.protocol === "file:") {
+      statusEl.hidden = false; barEl.style.width = "0";
+      stxt.textContent = "Photo upload works once this page is online (for example on Netlify). Browsers block it when the file is opened straight from your computer.";
+      setTimeout(() => { statusEl.hidden = true; }, 6000);
+      return;
+    }
+    statusEl.hidden = false; stxt.textContent = "Getting the drones ready…"; barEl.style.width = "3%";
+    try {
+      // iPhone HEIC photos: most browsers can't open them, so convert to JPEG first
+      let src = file;
+      if (/\.(heic|heif)$/i.test(file.name) || /hei[cf]/i.test(file.type)) {
+        stxt.textContent = "Converting your iPhone photo…";
+        if (!window.heic2any) {
+          const inl = document.getElementById("heic-src");   // single-file version keeps it here, unstarted
+          if (inl) { const s = document.createElement("script"); s.textContent = inl.textContent; document.head.appendChild(s); }
+          else await loadScript("lib/heic2any.min.js");
+        }
+        if (!window.heic2any) throw new Error("this browser can't convert HEIC here; open the page from its web link, or pick a JPG");
+        const conv = await window.heic2any({ blob: file, toType: "image/jpeg", quality: 0.92 });
+        src = Array.isArray(conv) ? conv[0] : conv;
+      }
+      // shrink big phone photos first: faster, and plenty of detail for the drones
+      const raw = await loadImage(URL.createObjectURL(src));
+      const sc = Math.min(1, 1400 / Math.max(raw.width, raw.height));
+      const c = document.createElement("canvas"); c.width = Math.round(raw.width * sc); c.height = Math.round(raw.height * sc);
+      c.getContext("2d").drawImage(raw, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+      await loadLib();
+      const cut = await window.removeBackground(blob, {
+        ...(await localData() ? { publicPath: new URL("bg/", location.href).href } : {}), model: "medium",
+        output: { format: "image/png" },
+        progress: (key, cur, total) => {
+          if (key.startsWith("fetch")) { stxt.textContent = "Loading the people-finder (first time only)…"; barEl.style.width = (5 + 80 * cur / Math.max(1, total)) + "%"; }
+          else if (key.startsWith("compute")) { stxt.textContent = "Finding the people in your photo…"; barEl.style.width = "92%"; }
+        },
+      });
+      stxt.textContent = "Placing the drones…"; barEl.style.width = "100%";
+      const img = await loadImage(URL.createObjectURL(cut));
+      await useCutout(img);
+      try { store.set("show-dots-v2", JSON.stringify(current)); } catch (e) {}
+      statusEl.hidden = true;
+    } catch (e) {
+      console.error(e);
+      stxt.textContent = "That photo didn't work: " + (e && e.message ? e.message : e) + ". Try another photo, or check your internet connection."; barEl.style.width = "0";
+      setTimeout(() => { statusEl.hidden = true; }, 7000);
+    }
+  }
+
+  // ---------- Panel ----------
+  const panel = document.getElementById("panel"), fileIn = document.getElementById("file"), pickLabel = document.getElementById("pickLabel");
+  const fields = { l1: document.getElementById("l1"), l2: document.getElementById("l2"), m1: document.getElementById("m1"), m2: document.getElementById("m2") };
+  let chosen = null;
+  document.getElementById("open").addEventListener("click", () => {
+    for (const k in fields) fields[k].value = words[k];
+    chosen = null; fileIn.value = ""; pickLabel.firstChild.textContent = "Choose a photo";
+    panel.hidden = false;
+  });
+  document.getElementById("cancel").addEventListener("click", () => { panel.hidden = true; });
+  fileIn.addEventListener("change", () => { chosen = fileIn.files[0] || null; if (chosen) pickLabel.firstChild.textContent = "Photo chosen: " + chosen.name; });
+  document.getElementById("form").addEventListener("submit", (e) => e.preventDefault());
+  document.getElementById("go").addEventListener("click", () => {
+    const changedWords = Object.keys(fields).some((k) => fields[k].value.trim() !== words[k]);
+    for (const k in fields) words[k] = fields[k].value.trim() || words[k];
+    store.set("show-words", JSON.stringify(words));
+    setMessage();
+    panel.hidden = true;
+    if (chosen) fromUserPhoto(chosen);
+    else { if (changedWords && current) setTargets(current); restart(); }
+  });
+  canvas.addEventListener("click", restart);
+
+  // ---------- Start ----------
+  setMessage();
+  layout();
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(layout, 120); });
+  (async () => {
+    const saved = store.get("show-dots-v2");
+    if (saved) { try { current = JSON.parse(saved); setTargets(current); } catch (e) { current = null; } }
+    if (!current) {
+      let img = null;
+      for (const f of ["my-photo.webp", "my-photo.png"]) { try { img = await loadImage(f); break; } catch (e) {} }
+      if (!img && DEFAULT_PHOTO.length > 40) img = await loadImage(DEFAULT_PHOTO);
+      if (!img) img = heartPicture();
+      await useCutout(img);
+    }
+    restart();
+    const loop = (now) => { render((now - start) / 1000); requestAnimationFrame(loop); };
+    if (!location.search.includes("test")) requestAnimationFrame(loop);
+    window.__ready = true;
+  })();
+  window.__renderAt = (t) => render(t);
+  window.__fromFile = fromUserPhoto;
+}
+</script>
+</body>
+</html>
