@@ -575,7 +575,6 @@
       stxt.textContent = "Placing the drones…"; barEl.style.width = "100%";
       const img = await loadImage(URL.createObjectURL(cut));
       await useCutout(img);
-      try { store.set("show-dots-v2", JSON.stringify(current)); } catch (e) {}
       statusEl.hidden = true;
     } catch (e) {
       console.error(e);
@@ -612,8 +611,8 @@
   layout();
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(layout, 120); });
   (async () => {
-    const saved = store.get("show-dots-v2");
-    if (saved) { try { current = JSON.parse(saved); setTargets(current); } catch (e) { current = null; } }
+    // Never keep a photo: forget anything an older version of this page saved on this device.
+    try { localStorage.removeItem("show-dots"); localStorage.removeItem("show-dots-v2"); } catch (e) {}
     if (!current) {
       let img = null;
       for (const f of ["my-photo.webp", "my-photo.png"]) { try { img = await loadImage(f); break; } catch (e) {} }
