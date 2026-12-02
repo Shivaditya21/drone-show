@@ -97,14 +97,14 @@
     {
       const lab = new Int32Array(w0 * h0).fill(-1), sizes = [];
       for (let i = 0; i < w0 * h0; i++) {
-        if (d0[i * 4 + 3] < 110) { d0[i * 4 + 3] = 0; continue; }
+        if (d0[i * 4 + 3] < 150) { d0[i * 4 + 3] = 0; continue; }   // drop the cut-out's unsure, see-through edges
         if (lab[i] >= 0) continue;
         const id = sizes.length, stack = [i]; lab[i] = id; let n = 0;
         while (stack.length) {
           const p = stack.pop(); n++;
           const x = p % w0, y = (p / w0) | 0;
           for (const q of [x > 0 ? p - 1 : -1, x < w0 - 1 ? p + 1 : -1, y > 0 ? p - w0 : -1, y < h0 - 1 ? p + w0 : -1])
-            if (q >= 0 && lab[q] < 0 && d0[q * 4 + 3] >= 110) { lab[q] = id; stack.push(q); }
+            if (q >= 0 && lab[q] < 0 && d0[q * 4 + 3] >= 150) { lab[q] = id; stack.push(q); }
         }
         sizes.push(n);
       }
@@ -130,8 +130,15 @@
     // smoothed copy at about one pixel per dot, plus a wider blur for local contrast
     const sw = Math.max(8, Math.round(bw / S * 1.6)), shh = Math.max(8, Math.round(bh / S * 1.6));
     const small = (wd, ht, blur) => { const c = document.createElement("canvas"); c.width = wd; c.height = ht; const g = c.getContext("2d", { willReadFrequently: true }); if (blur) g.filter = `blur(${blur}px)`; g.imageSmoothingQuality = "high"; g.drawImage(c1, 0, 0, wd, ht); return g.getImageData(0, 0, wd, ht).data; };
-    const fine = small(sw, shh, 0.6), wide = small(sw, shh, 5);
-    const lumOf = (d, i) => (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / Math.max(1, d[i + 3]);   // un-premultiply-ish by alpha
+    const fine = small(sw, shh, 0.6), wide = small(sw, shh, 6);
+    const lumOf = (d, i) => (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+    // smooth (bilinear) lookup, so dot rows never fall between pixel rows (that made dark stripes)
+    const bil = (d, fx, fy, ch) => {
+      const x0 = Math.min(sw - 1, fx | 0), y0 = Math.min(shh - 1, fy | 0), x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(shh - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+      const at = (x, y) => d[(y * sw + x) * 4 + ch];
+      return (at(x0, y0) * (1 - ax) + at(x1, y0) * ax) * (1 - ay) + (at(x0, y1) * (1 - ax) + at(x1, y1) * ax) * ay;
+    };
+    const lumAt = (d, fx, fy) => (0.299 * bil(d, fx, fy, 0) + 0.587 * bil(d, fx, fy, 1) + 0.114 * bil(d, fx, fy, 2)) / 255;
     // contrast stretch inside the people only
     const vals = [];
     for (let i = 0; i < fine.length; i += 4) if (fine[i + 3] > 160) vals.push(lumOf(fine, i));
@@ -141,17 +148,17 @@
     let row = 0;
     for (let y = S / 2; y < bh; y += S * 0.866, row++) {
       for (let x = S / 2 + (row % 2 ? S / 2 : 0); x < bw; x += S) {
-        const fx = Math.min(sw - 1, (x / bw * sw) | 0), fy = Math.min(shh - 1, (y / bh * shh) | 0), i = (fy * sw + fx) * 4;
-        if (fine[i + 3] < 140 || d1[(((y | 0) * bw + (x | 0)) * 4) + 3] < 128) continue;
-        const L = clamp((lumOf(fine, i) - lo) / (hi - lo || 1), 0, 1);
-        const Lw = clamp((lumOf(wide, i) - lo) / (hi - lo || 1), 0, 1);
-        const v = clamp(L + (L - Lw) * 0.8, 0, 1);
-        let b = Math.pow(clamp((v - 0.08) / 0.85, 0, 1), 1.15);
+        const fx = x / bw * sw - 0.5, fy = y / bh * shh - 0.5;
+        if (bil(fine, fx, fy, 3) < 170 || d1[(((y | 0) * bw + (x | 0)) * 4) + 3] < 160) continue;
+        const L = clamp((lumAt(fine, fx, fy) - lo) / (hi - lo || 1), 0, 1);
+        const Lw = clamp((lumAt(wide, fx, fy) - lo) / (hi - lo || 1), 0, 1);
+        // even out the lighting (a face in shadow gets lifted) and sharpen features
+        const v = clamp(0.3 + 0.55 * Lw + 1.6 * (L - Lw), 0, 1);
+        let b = Math.pow(clamp((v - 0.12) / 0.8, 0, 1), 1.1);
         const yy = y / bh; if (yy > 0.5) b *= Math.max(0.55, 1 - (yy - 0.5) * 0.9);   // faces first, clothes a little dimmer
         if (cut) b *= 1 - smooth(0.82, 1, y / bh) * 0.85;   // fade out where we cropped the body
         if (b < 0.07) continue;
-        const a = fine[i + 3] / 255;
-        let r = fine[i] / a, g = fine[i + 1] / a, bl = fine[i + 2] / a;
+        let r = bil(fine, fx, fy, 0), g = bil(fine, fx, fy, 1), bl = bil(fine, fx, fy, 2);
         const gr = (r + g + bl) / 3, k = 1.5; r = gr + (r - gr) * k; g = gr + (g - gr) * k; bl = gr + (bl - gr) * k;
         const m = Math.max(r, g, bl, 1);
         pts.push(Math.round(x), Math.round(y), Math.round(b * 99), clamp(r / m * 255, 0, 255) | 0, clamp(g / m * 255, 0, 255) | 0, clamp(bl / m * 255, 0, 255) | 0);
